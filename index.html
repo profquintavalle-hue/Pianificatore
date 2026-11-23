@@ -587,6 +587,12 @@
   .blocco-approf > summary{ cursor:pointer; font-size:0.8rem; font-weight:600; color:#A84A6E; padding:3px 0; }
   .riga-approf{ display:flex; gap:8px; align-items:flex-start; margin:4px 0; }
   .riga-approf input[type=date]{ padding:4px 6px; border:1px solid var(--bordo); border-radius:6px; font-size:0.78rem; }
+  .pannello-copia-approf{ display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:2px 0 8px 0; padding:8px 10px; background:#FBF3EC; border:1px solid #E8D3C3; border-radius:8px; font-size:0.78rem; }
+  .pannello-copia-approf .tit{ font-weight:600; color:#A84A6E; }
+  .pannello-copia-approf button{ background:#fff; border:1px solid #D9B9A6; border-radius:6px; padding:3px 9px; cursor:pointer; font-size:0.78rem; color:var(--inchiostro); }
+  .pannello-copia-approf button:hover{ background:#F6E4D6; }
+  .pannello-copia-approf label{ display:flex; align-items:center; gap:4px; margin-left:4px; }
+  .icona-arg.copia-approf{ color:#A84A6E; }
   .riga-approf textarea{ flex:1; padding:5px 8px; border:1px solid var(--bordo); border-radius:6px; font-family:inherit; font-size:0.82rem; resize:vertical; min-height:34px; background:#fff; }
   .blocco-argomenti{ margin:4px 0 6px; padding:2px 0 2px 12px; border-left:3px solid var(--bordo); }
   .blocco-argomenti[open]{ border-left-color:var(--teal); }
@@ -626,7 +632,7 @@
 <div class="app">
   <div class="sidebar" id="sidebar">
     <h1>Pianificatore</h1>
-    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.18</div>
+    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.19</div>
     <div class="sezione-backup in-alto">
       <div class="titolo-backup">Backup</div>
       <button class="btn-backup" id="btn-esporta-backup">⤓ Salva backup su file</button>
@@ -1144,6 +1150,7 @@ function bloccoApprofondimenti(m, cfg){
     const r = document.createElement('div');
     r.className = 'riga-approf';
     r.innerHTML = `<input type="date" value="${v.data || ''}"><textarea rows="2" placeholder="Titolo e descrizione in un unico blocco"></textarea>
+      <button class="icona-arg copia-approf" title="Copia questo approfondimento in un'altra classe">⇉</button>
       <button class="icona-arg elimina-arg" title="Elimina">✕</button>`;
     const ta = r.querySelector('textarea');
     ta.value = v.testo || '';
@@ -1153,11 +1160,32 @@ function bloccoApprofondimenti(m, cfg){
     det.addEventListener('toggle', ()=> requestAnimationFrame(adatta));
     ta.addEventListener('input', e=>{ v.testo = e.target.value; salvaDati(); adatta(); });
     r.querySelector('input[type=date]').addEventListener('change', e=>{ v.data = e.target.value; salvaDati(); });
-    r.querySelector('button').addEventListener('click', ()=>{
+    r.querySelector('.elimina-arg').addEventListener('click', ()=>{
       if((v.testo || '').trim() && !confirm('Eliminare questo approfondimento?')) return;
       m.approfondimenti = m.approfondimenti.filter(x => x.id !== v.id); salvaDati(); cfg.ridisegna();
     });
     det.appendChild(r);
+    // pannello «Copia in…»
+    const pan = document.createElement('div');
+    pan.className = 'pannello-copia-approf';
+    pan.hidden = true;
+    const pianoQui = stato.piani.find(p => (p.moduli || []).includes(m));
+    const altri = stato.piani.filter(p => p !== pianoQui)
+      .sort((a, b) => ((b.materia === (pianoQui && pianoQui.materia)) - (a.materia === (pianoQui && pianoQui.materia))) || a.nome.localeCompare(b.nome));
+    pan.innerHTML = '<span class="tit">Copia in…</span>'
+      + (altri.length ? altri.map(p => `<button data-dest="${p.id}">${escapeHtml(p.nome)}</button>`).join('') : '<span>nessun altro piano</span>')
+      + `<label><input type="checkbox" class="con-data" checked> con la stessa data</label>`;
+    pan.querySelectorAll('button[data-dest]').forEach(b => b.addEventListener('click', ()=>{
+      const conData = pan.querySelector('.con-data').checked;
+      if(copiaApprofondimentoIn(b.dataset.dest, m, v, conData)) pan.hidden = true;
+    }));
+    r.querySelector('.copia-approf').addEventListener('click', ()=>{
+      const apri = pan.hidden;
+      document.querySelectorAll('.pannello-copia-approf').forEach(x => x.hidden = true);
+      pan.hidden = !apri;
+      pan.querySelector('.con-data').disabled = !v.data;
+    });
+    det.appendChild(pan);
   });
   const az = document.createElement('div');
   az.className = 'azioni-argomenti';
@@ -1170,6 +1198,42 @@ function bloccoApprofondimenti(m, cfg){
   });
   det.appendChild(az);
   return det;
+}
+// Copia un approfondimento nel modulo con lo stesso nome di un altro piano.
+// La data si porta o si lascia vuota (nelle classi parallele la lezione può cadere in un altro giorno).
+function copiaApprofondimentoIn(idDest, modulo, voce, conData){
+  const dest = stato.piani.find(p => p.id === idDest);
+  if(!dest) return false;
+  const mDest = (dest.moduli || []).find(x => normaNomeArg(x.nome) === normaNomeArg(modulo.nome));
+  if(!mDest){
+    alert('In ' + dest.nome + ' non c\'è un modulo che si chiama «' + modulo.nome + '».\n\nAggiungilo (o rinominalo) e poi riprova: non ho copiato niente.');
+    return false;
+  }
+  if(!Array.isArray(mDest.approfondimenti)) mDest.approfondimenti = [];
+  const data = conData ? (voce.data || '') : '';
+  const doppio = mDest.approfondimenti.some(x => (x.testo || '').trim() === (voce.testo || '').trim() && (x.data || '') === data);
+  if(doppio){ alert('In ' + dest.nome + ' questo approfondimento c\'è già.'); return false; }
+  mDest.approfondimenti.push({ id: idCasuale(), data: data, testo: voce.testo || '' });
+  salvaDati();
+  mostraNotaBackup('Approfondimento copiato in ' + dest.nome + (data ? '.' : ' — la data è da inserire.'), 'ok');
+  alert('Approfondimento copiato in ' + dest.nome + ', modulo «' + mDest.nome + '»' + (data ? '.' : '.\nLa data è vuota: inseriscila lì.'));
+  return true;
+}
+// Aggiunge a ogni modulo gli approfondimenti del modulo con lo stesso nome dell'origine, saltando quelli già presenti.
+function copiaApprofondimentiTraPiani(origine, destinazione){
+  let n = 0;
+  destinazione.moduli.forEach(m => {
+    const o = origine.moduli.find(x => normaNomeArg(x.nome) === normaNomeArg(m.nome));
+    if(!o || !(o.approfondimenti || []).length) return;
+    if(!Array.isArray(m.approfondimenti)) m.approfondimenti = [];
+    o.approfondimenti.forEach(v => {
+      if(!(v.testo || '').trim()) return;
+      if(m.approfondimenti.some(x => (x.testo || '').trim() === v.testo.trim())) return;
+      m.approfondimenti.push({ id: idCasuale(), data: v.data || '', testo: v.testo });
+      n++;
+    });
+  });
+  return n;
 }
 function applicaFocusArgomento(){
   if(!focusArgomento) return;
@@ -1589,6 +1653,7 @@ function renderMain(){
         <label class="chk"><input type="checkbox" id="copia-con-verifiche"> con le verifiche</label>
         <label class="chk"><input type="checkbox" id="copia-sostituisci"> sostituisci i moduli attuali</label>
         <label class="chk" title="Copia solo gli argomenti nei moduli con lo stesso nome: lezioni e verifiche di questa classe non cambiano"><input type="checkbox" id="copia-solo-argomenti"> solo gli argomenti</label>
+        <label class="chk" title="Porta anche letture, attività e approfondimenti dei moduli con lo stesso nome (quelli già presenti vengono saltati)"><input type="checkbox" id="copia-con-approf"> con gli approfondimenti</label>
         <button class="btn-precompila" id="btn-copia-moduli">Copia</button>
       </div>` : ''}
       <details class="blocco-incolla" id="blocco-incolla">
@@ -1713,18 +1778,21 @@ function renderMain(){
     if(!origine){ alert('Scegli il piano da cui copiare.'); return; }
     if(document.getElementById('copia-solo-argomenti').checked){
       const ris = copiaSoloArgomenti(origine, piano, true);
+      const nApprof = document.getElementById('copia-con-approf').checked ? copiaApprofondimentiTraPiani(origine, piano) : -1;
       salvaDati(); render();
-      alert(messaggioSoloArgomenti(ris, origine.nome));
+      alert(messaggioSoloArgomenti(ris, origine.nome) + (nApprof >= 0 ? '\n\n' + (nApprof ? (nApprof === 1 ? 'Copiato anche 1 approfondimento.' : 'Copiati anche ' + nApprof + ' approfondimenti.') : 'Nessun approfondimento nuovo da copiare.') : ''));
       return;
     }
     const conVerifiche = document.getElementById('copia-con-verifiche').checked;
     const sostituisci = document.getElementById('copia-sostituisci').checked;
+    const conApprof = document.getElementById('copia-con-approf').checked;
     // mappa vecchio id -> nuovo id, per non perdere i collegamenti delle verifiche
     const mappa = {};
     const copiati = origine.moduli.map(m => {
       const nuovoId = idCasuale();
       mappa[m.id] = nuovoId;
-      return { id: nuovoId, nome: m.nome, lezioni: m.lezioni, verifiche: [], argomenti: copiaArgomenti(m, true), _vecchie: m.verifiche || [] };
+      return { id: nuovoId, nome: m.nome, lezioni: m.lezioni, verifiche: [], argomenti: copiaArgomenti(m, true), _vecchie: m.verifiche || [],
+        approfondimenti: conApprof ? (m.approfondimenti || []).filter(v => (v.testo || '').trim()).map(v => ({ id: idCasuale(), data: v.data || '', testo: v.testo })) : [] };
     });
     if(conVerifiche){
       copiati.forEach(m => {
@@ -1746,7 +1814,7 @@ function renderMain(){
       inserisciModuli(piano, copiati);
     }
     salvaDati(); render();
-    mostraNotaBackup(copiati.length + ' moduli copiati da ' + origine.nome + (conVerifiche ? ' con le verifiche.' : '.'), 'ok');
+    mostraNotaBackup(copiati.length + ' moduli copiati da ' + origine.nome + (conVerifiche ? ' con le verifiche' : '') + (conApprof ? (conVerifiche ? ' e gli approfondimenti.' : ' con gli approfondimenti.') : '.'), 'ok');
   });
   document.getElementById('btn-importa-moduli').addEventListener('click', ()=>{
     const testo = document.getElementById('testo-moduli').value;
