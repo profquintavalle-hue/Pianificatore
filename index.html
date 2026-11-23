@@ -143,6 +143,17 @@
   .nota-backup.errore{ color:var(--ruggine); font-weight:600; }
 
   .main{ padding:28px 36px 60px; overflow-x:auto; }
+  /* Striscia sempre visibile con la classe in cui si sta lavorando */
+  .main.con-barra{ padding-top:76px; border-left:6px solid var(--colore-classe, var(--teal-chiaro)); }
+  .barra-classe{ position:fixed; top:0; left:260px; right:0; z-index:60; display:flex; align-items:center; gap:12px;
+    padding:8px 36px 8px 30px; background:var(--colore-classe-chiaro, #E4EFEC); border-bottom:3px solid var(--colore-classe, var(--teal-chiaro));
+    border-left:6px solid var(--colore-classe, var(--teal-chiaro)); box-shadow:0 2px 6px rgba(43,36,28,0.08); }
+  .barra-classe[hidden]{ display:none; }
+  .barra-classe .badge-classe{ background:var(--colore-classe, var(--teal-chiaro)); color:#fff; font-weight:700; font-size:1.05rem;
+    padding:3px 12px; border-radius:7px; letter-spacing:0.5px; }
+  .barra-classe .nome-classe{ font-family:Georgia, "Iowan Old Style", serif; font-size:1.2rem; font-weight:600; color:var(--colore-classe, var(--teal)); text-transform:uppercase; letter-spacing:0.6px; }
+  .tab-piano .pallino-classe{ display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:8px; vertical-align:middle; }
+  @media print{ .barra-classe{ display:none; } .main.con-barra{ padding-top:28px; border-left:none; } }
   .vuoto{
     display:flex;
     flex-direction:column;
@@ -350,7 +361,7 @@
   .riga-precompila select{ padding:6px 8px; border:1px solid var(--bordo); border-radius:6px; font-family:inherit; font-size:0.83rem; background:#fff; max-width:340px; }
   .chk-sel-modulo{ width:17px; height:17px; accent-color:var(--teal); cursor:pointer; margin:0 4px 0 0; vertical-align:middle; }
   tr.modulo-selezionato > td{ background:rgba(179,73,42,0.08); }
-  .barra-sposta-moduli{ position:fixed; top:10px; left:50%; transform:translateX(-50%); z-index:200; max-width:92vw; display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+  .barra-sposta-moduli{ position:fixed; top:58px; left:50%; transform:translateX(-50%); z-index:200; max-width:92vw; display:flex; align-items:center; flex-wrap:wrap; gap:8px;
     margin:0; padding:9px 12px; background:#FBEFE6; border:1px solid var(--ruggine); border-radius:8px;
     font-size:0.83rem; box-shadow:0 4px 10px rgba(179,73,42,0.12); }
   .barra-sposta-moduli b{ color:var(--ruggine); }
@@ -632,7 +643,7 @@
 <div class="app">
   <div class="sidebar" id="sidebar">
     <h1>Pianificatore</h1>
-    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.19</div>
+    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.20</div>
     <div class="sezione-backup in-alto">
       <div class="titolo-backup">Backup</div>
       <button class="btn-backup" id="btn-esporta-backup">⤓ Salva backup su file</button>
@@ -648,6 +659,7 @@
   </div>
   <div class="main" id="main"></div>
 </div>
+<div class="barra-classe" id="barra-classe" hidden></div>
 
 <script>
 const CHIAVE_STORAGE = 'pianificatore_moduli_dati_v1';
@@ -1389,6 +1401,30 @@ function messaggioSoloArgomenti(r, nomeOrigine){
 
 // ---------- Rendering ----------
 
+// Colori delle classi: 4C viola, 4D arancione, 3D verde (le altre restano nel verde-teal del Pianificatore).
+const COLORI_CLASSE = {
+  '4C': { pieno:'#7B4FA0', chiaro:'#F1E8F7' },
+  '4D': { pieno:'#D2691E', chiaro:'#FCEBDD' },
+  '3D': { pieno:'#3F8A3A', chiaro:'#E6F2E1' }
+};
+function coloriPiano(p){ return (p && COLORI_CLASSE[classeDi(p)]) || null; }
+function aggiornaBarraClasse(piano){
+  const barra = document.getElementById('barra-classe');
+  const main = document.getElementById('main');
+  if(!barra) return;
+  if(!piano){ barra.hidden = true; main.classList.remove('con-barra'); return; }
+  const c = coloriPiano(piano);
+  [barra, main].forEach(el => {
+    el.style.setProperty('--colore-classe', c ? c.pieno : '#3E7C74');
+    el.style.setProperty('--colore-classe-chiaro', c ? c.chiaro : '#E4EFEC');
+  });
+  const cl = classeDi(piano);
+  barra.innerHTML = (cl ? '<span class="badge-classe">' + escapeHtml(cl) + '</span>' : '') + '<span class="nome-classe">' + escapeHtml(cl && piano.materia ? piano.materia : piano.nome) + '</span>';
+  barra.hidden = false;
+  main.classList.add('con-barra');
+  document.title = (cl ? cl + ' · ' : '') + piano.nome + ' — Pianificatore';
+}
+
 function render(){
   renderSidebar();
   renderMain();
@@ -1400,7 +1436,8 @@ function renderSidebar(){
   stato.piani.forEach(p => {
     const tab = document.createElement('div');
     tab.className = 'tab-piano' + (p.id===stato.pianoAttivo ? ' attivo':'');
-    tab.innerHTML = `<span>${escapeHtml(p.nome)}</span>`;
+    const col = coloriPiano(p);
+    tab.innerHTML = `<span>${col ? '<span class="pallino-classe" style="background:' + col.pieno + '"></span>' : ''}${escapeHtml(p.nome)}</span>`;
     tab.addEventListener('click', ()=>{ stato.pianoAttivo = p.id; salvaDati(); render(); });
     cont.appendChild(tab);
   });
@@ -1489,6 +1526,7 @@ function renderMain(){
   const main = document.getElementById('main');
   const statoPannelliPrecedente = catturaStatoPannelli();
   const piano = pianoCorrente();
+  aggiornaBarraClasse(piano);
   if(!piano){
     main.innerHTML = `<div class="vuoto">
       <h2>Nessun piano ancora</h2>
@@ -1675,7 +1713,7 @@ function renderMain(){
   ripristinaStatoPannelli(statoPannelliPrecedente);
 
   // eventi impostazioni
-  document.getElementById('input-nome-piano').addEventListener('input', e=>{ piano.nome=e.target.value; salvaDati(); renderSidebar(); });
+  document.getElementById('input-nome-piano').addEventListener('input', e=>{ piano.nome=e.target.value; salvaDati(); renderSidebar(); aggiornaBarraClasse(piano); });
   function aggiornaEtichetta(){
     const parti = [];
     if(piano.anno && piano.sezione) parti.push(piano.anno + piano.sezione);
@@ -1686,7 +1724,7 @@ function renderMain(){
       piano.nome = parti.join(' ');
       document.getElementById('input-nome-piano').value = piano.nome;
     }
-    salvaDati(); renderSidebar();
+    salvaDati(); renderSidebar(); aggiornaBarraClasse(piano);
   }
   document.getElementById('sel-anno').addEventListener('change', e=>{ piano.anno=e.target.value; aggiornaEtichetta(); });
   document.getElementById('sel-sezione').addEventListener('change', e=>{ piano.sezione=e.target.value; aggiornaEtichetta(); });
