@@ -643,7 +643,7 @@
 <div class="app">
   <div class="sidebar" id="sidebar">
     <h1>Pianificatore</h1>
-    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.20</div>
+    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.21</div>
     <div class="sezione-backup in-alto">
       <div class="titolo-backup">Backup</div>
       <button class="btn-backup" id="btn-esporta-backup">⤓ Salva backup su file</button>
@@ -826,7 +826,7 @@ function aggiungiFestivitaAlRegistro(feste, classi){
     while(d <= parseISO(fine)){
       const iso = toISO(d);
       if(giornoSettimanaLunBase(d) < 6){
-        const coperto = (stato.giorniSenzaLezione || []).some(g => iso >= g.dal && iso <= (g.al || g.dal) &&
+        const coperto = (stato.giorniSenzaLezione || []).some(g => iso >= g.dal && iso <= (g.al || g.dal) && (!g.piani || !g.piani.length) &&
           (!g.classi || !g.classi.length || (classi && classi.length && classi.every(c => g.classi.includes(c)))));
         if(!coperto){ scoperto = true; break; }
       }
@@ -873,18 +873,31 @@ function classeDi(p){ return p.anno && p.sezione ? String(p.anno) + p.sezione : 
 function classiDisponibili(){
   return [...new Set(stato.piani.map(classeDi).filter(Boolean))].sort();
 }
+// v. 2.21: una voce può riguardare solo alcuni piani (g.piani = id dei piani); altrimenti vale per le classi.
+function voceRiguardaPiano(g, piano){
+  if(g.piani && g.piani.length) return g.piani.includes(piano.id);
+  const cl = classeDi(piano) || piano.nome;
+  return !g.classi || !g.classi.length || g.classi.includes(cl);
+}
+function testoClassiGsl(g, classi){
+  if(g.piani && g.piani.length){
+    const nomi = g.piani.map(id => { const p = stato.piani.find(x => x.id === id); return p ? p.nome : null; }).filter(Boolean);
+    return 'solo ' + (nomi.length ? nomi.join(', ') : '(piano eliminato)');
+  }
+  const tutte = !g.classi || !g.classi.length || g.classi.length === classi.length;
+  return tutte ? 'tutte le classi' : 'classi ' + g.classi.join(', ');
+}
 // La voce del registro che toglie la lezione di quel giorno a quel piano (o null).
 function giornoSenzaLezione(iso, piano){
-  const cl = classeDi(piano);
   return (stato.giorniSenzaLezione || []).find(g =>
-    iso >= g.dal && iso <= (g.al || g.dal) && (!g.classi || !g.classi.length || (cl && g.classi.includes(cl)))) || null;
+    iso >= g.dal && iso <= (g.al || g.dal) && voceRiguardaPiano(g, piano)) || null;
 }
 // Lezioni che quella voce toglie, classe per classe (in base all'orario dei piani).
 function lezioniPerseGsl(g){
   const out = {};
   stato.piani.forEach(p => {
-    const cl = classeDi(p) || p.nome;
-    if(g.classi && g.classi.length && !g.classi.includes(cl)) return;
+    if(!voceRiguardaPiano(g, p)) return;
+    const cl = g.piani && g.piani.length ? p.nome : (classeDi(p) || p.nome);
     let d = parseISO(g.dal); const fine = parseISO(g.al || g.dal); let n = 0;
     while(d <= fine){
       const iso = toISO(d);
@@ -2371,6 +2384,9 @@ function renderRegistroGsl(){
     <label class="largo">Link al documento (Drive)<input type="url" id="gsl-link" placeholder="incolla il link della circolare o del certificato"></label>
     <div class="largo classi-gsl"><span style="color:var(--inchiostro-tenue); font-size:0.72rem;">Classi coinvolte:</span>
       ${classi.map(c => `<label style="flex-direction:row; align-items:center; gap:4px; font-size:0.83rem; color:var(--inchiostro);"><input type="checkbox" class="gsl-classe" value="${c}" checked> ${c}</label>`).join('')}
+    </div>
+    <div class="largo classi-gsl"><span style="color:var(--inchiostro-tenue); font-size:0.72rem;">Solo questi piani (se la lezione salta per una sola materia; lascia vuoto per la giornata intera):</span>
+      ${stato.piani.map(p => `<label style="flex-direction:row; align-items:center; gap:4px; font-size:0.83rem; color:var(--inchiostro);"><input type="checkbox" class="gsl-piano" value="${p.id}"> ${escapeHtml(p.nome)}</label>`).join('')}
     </div>`;
   document.getElementById('gsl-tipo').addEventListener('change', e=>{
     if(['Malattia','Permesso giornaliero','Permesso orario'].includes(e.target.value)) document.getElementById('gsl-chi').value = 'Assente io';
@@ -2383,6 +2399,7 @@ function renderRegistroGsl(){
     set('gsl-dal', inMod.dal); set('gsl-al', inMod.al); set('gsl-tipo', inMod.tipo); set('gsl-chi', inMod.chi);
     set('gsl-ore', inMod.ore); set('gsl-descr', inMod.descrizione); set('gsl-prot', inMod.protocollo); set('gsl-note', inMod.note); set('gsl-link', inMod.link);
     document.querySelectorAll('.gsl-classe').forEach(c => c.checked = !inMod.classi || !inMod.classi.length || inMod.classi.includes(c.value));
+    document.querySelectorAll('.gsl-piano').forEach(c => c.checked = !!(inMod.piani && inMod.piani.includes(c.value)));
     document.getElementById('btn-gsl-aggiungi').textContent = '✓ salva le modifiche';
     const ann = document.createElement('button');
     ann.className = 'btn-precompila'; ann.textContent = 'annulla modifica';
@@ -2395,11 +2412,10 @@ function renderRegistroGsl(){
   const voci = (stato.giorniSenzaLezione || []).slice().sort((a, b) => a.dal < b.dal ? -1 : a.dal > b.dal ? 1 : 0);
   lista.innerHTML = voci.length ? voci.map(g => {
     const perse = lezioniPerseGsl(g);
-    const tutte = !g.classi || !g.classi.length || g.classi.length === classi.length;
     return `<div class="riga-gsl${(g.al || g.dal) < oggi ? ' passata' : ''}">
       <div class="data-gsl">${testoDateGsl(g)}</div>
       <div class="corpo-gsl"><span class="tipo-gsl">${escapeHtml(g.tipo)}</span>${escapeHtml(g.descrizione || '')}${g.ore ? ' (' + g.ore + ' h)' : ''}
-        <div class="sotto-gsl">${escapeHtml(g.chi || '')} · ${tutte ? 'tutte le classi' : 'classi ' + g.classi.join(', ')}
+        <div class="sotto-gsl">${escapeHtml(g.chi || '')} · ${testoClassiGsl(g, classi)}
           ${Object.keys(perse).length ? ' · lezioni tolte: ' + Object.entries(perse).map(([c, n]) => c + ' ' + n).join(', ') : ' · nessuna lezione quel giorno'}
           ${g.protocollo ? ' · ' + escapeHtml(g.protocollo) : ''}${g.note ? ' · ' + escapeHtml(g.note) : ''}
           ${g.link ? ` · <a href="${escapeHtml(g.link)}" target="_blank" rel="noopener">documento</a>` : ''}</div></div>
@@ -2429,10 +2445,12 @@ function renderRegistroGsl(){
     if(!dal){ alert('Indica almeno la data.'); return; }
     if(al && al < dal){ alert('La data «al» è prima della data «dal».'); return; }
     if(al === dal) al = '';
-    const scelte = [...document.querySelectorAll('.gsl-classe')].filter(c => c.checked).map(c => c.value);
+    const pianiScelti = [...document.querySelectorAll('.gsl-piano')].filter(c => c.checked).map(c => c.value);
+    let scelte = [...document.querySelectorAll('.gsl-classe')].filter(c => c.checked).map(c => c.value);
+    if(pianiScelti.length) scelte = [...new Set(pianiScelti.map(id => { const p = stato.piani.find(x => x.id === id); return p ? (classeDi(p) || p.nome) : null; }).filter(Boolean))];
     if(!scelte.length){ alert('Scegli almeno una classe.'); return; }
     const campi = { dal, al, tipo: v('gsl-tipo'), chi: v('gsl-chi'), descrizione: v('gsl-descr') || v('gsl-tipo'),
-      ore: Number(v('gsl-ore')) || null, classi: scelte.length === classi.length ? [] : scelte,
+      ore: Number(v('gsl-ore')) || null, classi: !pianiScelti.length && scelte.length === classi.length ? [] : scelte, piani: pianiScelti,
       protocollo: v('gsl-prot'), note: v('gsl-note'), link: v('gsl-link') };
     let g;
     if(inMod){ g = Object.assign(inMod, campi); gslInModifica = null; }
@@ -2502,9 +2520,8 @@ function renderCalendarioGsl(){
   if(det){
     const perse = lezioniPerseGsl(det);
     const classi = classiDisponibili();
-    const tutte = !det.classi || !det.classi.length || det.classi.length === classi.length;
     dettaglio = `<div class="dettaglio-gsl"><b>${testoDateGsl(det)}</b> — <span class="tipo-gsl">${escapeHtml(det.tipo)}</span>${escapeHtml(det.descrizione || '')}${det.ore ? ' (' + det.ore + ' h)' : ''}<br>
-      ${escapeHtml(det.chi || '')} · ${tutte ? 'tutte le classi' : 'classi ' + det.classi.join(', ')} ·
+      ${escapeHtml(det.chi || '')} · ${testoClassiGsl(det, classi)} ·
       ${Object.keys(perse).length ? 'lezioni tolte: ' + Object.entries(perse).map(([c, n]) => c + ' ' + n).join(', ') : 'nessuna lezione quel giorno'}
       ${det.protocollo ? '<br>' + escapeHtml(det.protocollo) : ''}${det.note ? '<br>' + escapeHtml(det.note) : ''}
       ${det.link ? `<br><a href="${escapeHtml(det.link)}" target="_blank" rel="noopener">apri il documento</a>` : ''}
@@ -2712,9 +2729,8 @@ function finestraElencoGsl(){
     const mese = MESI_LABEL[d.getMonth()] + ' ' + d.getFullYear();
     if(mese !== meseCorr){ meseCorr = mese; html += `<tr class="mese"><td colspan="6">${mese.charAt(0).toUpperCase() + mese.slice(1)}</td></tr>`; }
     const perse = lezioniPerseGsl(g);
-    const tutte = !g.classi || !g.classi.length || g.classi.length === classi.length;
     html += `<tr><td class="data">${testoDateGsl(g)}</td><td><b>${escapeHtml(g.tipo)}</b>${g.descrizione && g.descrizione !== g.tipo ? '<br>' + escapeHtml(g.descrizione) : ''}${g.ore ? ' (' + g.ore + ' h)' : ''}</td>
-      <td>${escapeHtml(g.chi || '')}</td><td>${tutte ? 'tutte' : g.classi.join(', ')}</td>
+      <td>${escapeHtml(g.chi || '')}</td><td>${testoClassiGsl(g, classi).replace('tutte le classi', 'tutte').replace(/^classi /, '')}</td>
       <td>${Object.keys(perse).length ? Object.entries(perse).map(([c, n]) => c + ': ' + n).join('<br>') : '—'}</td>
       <td>${escapeHtml(g.protocollo || '')}${g.note ? (g.protocollo ? '<br>' : '') + escapeHtml(g.note) : ''}${g.link ? `<br><a href="${escapeHtml(g.link)}" target="_blank">documento</a>` : ''}</td></tr>`;
   });
