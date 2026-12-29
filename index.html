@@ -507,6 +507,8 @@
   .form-gsl .largo{ grid-column:1 / -1; }
   .classi-gsl{ display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:0.83rem; color:var(--inchiostro); }
   .lista-gsl{ max-height:320px; overflow:auto; border-top:1px solid var(--bordo); margin-top:10px; }
+  .esito-scambio{ font-size:0.83rem; font-weight:600; margin:8px 0; color:var(--teal); }
+  .esito-scambio.errore{ color:var(--ruggine); }
   .riga-gsl{ display:flex; gap:10px; align-items:flex-start; padding:7px 2px; border-bottom:1px dashed var(--bordo); font-size:0.8rem; }
   .riga-gsl .data-gsl{ width:150px; flex-shrink:0; font-weight:600; }
   .riga-gsl .corpo-gsl{ flex:1; }
@@ -643,7 +645,7 @@
 <div class="app">
   <div class="sidebar" id="sidebar">
     <h1>Pianificatore</h1>
-    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.21</div>
+    <div class="sottotitolo">Moduli didattici &middot; a cascata &middot; v. 2.22</div>
     <div class="sezione-backup in-alto">
       <div class="titolo-backup">Backup</div>
       <button class="btn-backup" id="btn-esporta-backup">⤓ Salva backup su file</button>
@@ -688,6 +690,7 @@ let stato = caricaDati();
 if(!stato.festeConfig) stato.festeConfig = { anno: (new Date().getMonth() >= 8 ? new Date().getFullYear() : new Date().getFullYear()-1), nome:'San Saturnino', giorno:30, mese:10 };
 if(!Array.isArray(stato.cestino)) stato.cestino = []; // piani eliminati, ripristinabili
 if(!Array.isArray(stato.giorniSenzaLezione)) stato.giorniSenzaLezione = []; // registro unico dei giorni senza lezione
+if(!Array.isArray(stato.scambi)) stato.scambi = []; // v. 2.22: ore fatte con una materia al posto di un'altra
 if(!Array.isArray(stato.civica)) stato.civica = []; // progetti di educazione civica, per classe
 // Promemoria backup: confrontiamo l'ultima modifica con l'ultimo salvataggio su file.
 let ultimaModifica = 0;   // impostata da salvaDati()
@@ -1520,7 +1523,7 @@ function escapeHtml(s){
 }
 
 function catturaStatoPannelli(){
-  const ids = ['pannello-impostazioni','pannello-civica','pannello-verifiche','pannello-moduli','pannello-gsl','pannello-eccezioni'];
+  const ids = ['pannello-impostazioni','pannello-civica','pannello-verifiche','pannello-moduli','pannello-gsl','pannello-scambi','pannello-eccezioni'];
   const stato = {};
   ids.forEach(id=>{
     const el = document.getElementById(id);
@@ -1589,6 +1592,15 @@ function renderMain(){
       </div>
       <div class="cal-gsl" id="cal-gsl"></div>
       <div class="lista-gsl" id="lista-gsl"></div>
+    </details>
+
+    <details class="pannello" id="pannello-scambi">
+      <summary>Ho fatto una materia al posto di un'altra</summary>
+      <div class="sotto-intestazione" style="margin-bottom:12px;">Scegli il giorno, la classe e le due materie: la lezione viene aggiunta alla materia che hai fatto e tolta all'altra, da sola.</div>
+      <div class="form-gsl" id="form-scambi"></div>
+      <button class="btn-aggiungi" id="btn-scambio">✓ registra lo scambio</button>
+      <div class="esito-scambio" id="esito-scambio" role="status"></div>
+      <div class="lista-gsl" id="lista-scambi"></div>
     </details>
 
     <details class="pannello" id="pannello-eccezioni">
@@ -1774,6 +1786,7 @@ function renderMain(){
   });
 
   renderRegistroGsl();
+  renderScambi(piano);
 
   const chkSalta = document.getElementById('chk-salta-classe');
   if(chkSalta) chkSalta.addEventListener('change', e=>{ stato.saltaInClasse = e.target.checked; salvaDati(); });
@@ -2486,6 +2499,108 @@ function renderRegistroGsl(){
   });
 }
 
+// ---------- Scambi: una materia al posto di un'altra (v. 2.22) ----------
+// { id, data, fatta, saltata (id dei piani), extra: aggiunta una lezione extra a "fatta",
+//   modo: 'saltata' = tolta la lezione regolare, 'extra' = tolta una lezione che era extra }
+let moduloScambio = {}, esitoScambio = null;
+const nomePianoId = id => { const p = stato.piani.find(x => x.id === id) || (stato.cestino || []).map(c => c.piano).find(x => x.id === id); return p ? p.nome : '(piano eliminato)'; };
+const materiaDi = p => p.materia || p.nome;
+const haEccezione = (p, iso, tipo) => p.eccezioni.some(e => e.data === iso && e.tipo === tipo);
+const togliEccezione = (p, iso, tipo) => { p.eccezioni = p.eccezioni.filter(e => !(e.data === iso && e.tipo === tipo)); };
+function giornoRegolare(p, iso){
+  return p.giorni.includes(giornoSettimanaLunBase(parseISO(iso))) && !inFestivita(iso, p.festivita);
+}
+function scambioDelGiorno(piano, iso){
+  return (stato.scambi || []).find(s => s.data === iso && (s.fatta === piano.id || s.saltata === piano.id)) || null;
+}
+function testoScambio(s){ return 'fatto ' + nomePianoId(s.fatta) + ' al posto di ' + nomePianoId(s.saltata); }
+
+// Restituisce { errore } oppure { ok }. In caso di errore non cambia niente.
+function registraScambio(iso, fatta, saltata){
+  if(!iso) return { errore: 'Scegli il giorno.' };
+  if(!fatta || !saltata) return { errore: 'Scegli le due materie.' };
+  if(fatta.id === saltata.id) return { errore: 'Le due materie devono essere diverse.' };
+  const g = testoDateGsl({ dal: iso });
+  for(const p of [fatta, saltata])
+    if(iso < p.dataInizio || iso > p.dataFine) return { errore: g + ' è fuori dal periodo di ' + p.nome + '. Non ho registrato niente.' };
+  if(stato.scambi.some(s => s.data === iso && [s.fatta, s.saltata].some(id => id === fatta.id || id === saltata.id)))
+    return { errore: 'Per ' + g + ' c\'è già uno scambio in questa classe: lo trovi qui sotto.' };
+  for(const p of [saltata, fatta]){
+    const senza = giornoSenzaLezione(iso, p);
+    if(senza) return { errore: g + ' è un giorno senza lezione per ' + p.nome + ' (' + (senza.descrizione || senza.tipo) + '). Non ho registrato niente.' };
+  }
+  const giaTolta = giornoRegolare(saltata, iso) && haEccezione(saltata, iso, 'saltata') && !haEccezione(saltata, iso, 'extra');
+  if(!giaTolta && !calcolaLezioniBase(saltata).includes(iso))
+    return { errore: g + ' non hai lezione di ' + saltata.nome + '. Controlla il giorno: non ho registrato niente.' };
+  const regolare = giornoRegolare(fatta, iso);
+  if(regolare && haEccezione(fatta, iso, 'saltata') && !haEccezione(fatta, iso, 'extra'))
+    return { errore: g + ' la lezione di ' + fatta.nome + ' è segnata come saltata: toglila prima dal calendario «Lezioni saltate / lezioni extra».' };
+
+  const s = { id: idCasuale(), data: iso, fatta: fatta.id, saltata: saltata.id, extra: !regolare, modo: 'saltata' };
+  if(!regolare && !haEccezione(fatta, iso, 'extra')) fatta.eccezioni.push({ data: iso, tipo: 'extra', etichetta: '' });
+  if(haEccezione(saltata, iso, 'extra')){ togliEccezione(saltata, iso, 'extra'); s.modo = 'extra'; }
+  else if(!giaTolta) saltata.eccezioni.push({ data: iso, tipo: 'saltata', etichetta: '' });
+  stato.scambi.push(s);
+  return { ok: '✓ ' + g + ': ' + testoScambio(s) + '.' + (regolare ? ' (Quel giorno avevi già anche ' + fatta.nome + ': ho tolto solo ' + saltata.nome + '.)' : '') };
+}
+function annullaScambio(id){
+  const s = stato.scambi.find(x => x.id === id);
+  if(!s) return;
+  const trova = pid => stato.piani.find(x => x.id === pid) || (stato.cestino || []).map(c => c.piano).find(x => x.id === pid);
+  const fatta = trova(s.fatta), saltata = trova(s.saltata);
+  if(fatta && s.extra) togliEccezione(fatta, s.data, 'extra');
+  if(saltata){
+    if(s.modo === 'extra') saltata.eccezioni.push({ data: s.data, tipo: 'extra', etichetta: '' });
+    else togliEccezione(saltata, s.data, 'saltata');
+  }
+  stato.scambi = stato.scambi.filter(x => x.id !== id);
+}
+function renderScambi(piano){
+  const form = document.getElementById('form-scambi');
+  if(!form) return;
+  const m = moduloScambio, classi = classiDisponibili();
+  if(m.vistoDa !== piano.id){ m.vistoDa = piano.id; m.classe = classeDi(piano) || classi[0] || ''; m.fatta = m.saltata = null; esitoScambio = null; }
+  const piani = stato.piani.filter(p => classeDi(p) === m.classe);
+  if(!piani.some(p => p.id === m.fatta)) m.fatta = (piani.find(p => p.id === piano.id) || piani[0] || {}).id || null;
+  if(!piani.some(p => p.id === m.saltata) || m.saltata === m.fatta) m.saltata = (piani.find(p => p.id !== m.fatta) || {}).id || null;
+  const opz = sel => piani.map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${escapeHtml(materiaDi(p))}</option>`).join('');
+  form.innerHTML = `
+    <label>Giorno<input type="date" id="scambio-data" value="${m.data || toISO(new Date())}"></label>
+    <label>Classe<select id="scambio-classe">${classi.map(c => `<option ${c === m.classe ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+    <label>Ho fatto<select id="scambio-fatta">${opz(m.fatta)}</select></label>
+    <label>al posto di<select id="scambio-saltata">${opz(m.saltata)}</select></label>`;
+  const el = id => document.getElementById(id);
+  el('scambio-data').addEventListener('change', e => { m.data = e.target.value; });
+  el('scambio-classe').addEventListener('change', e => { m.classe = e.target.value; m.fatta = m.saltata = null; renderScambi(piano); });
+  el('scambio-fatta').addEventListener('change', e => { if(e.target.value === m.saltata) m.saltata = m.fatta; m.fatta = e.target.value; renderScambi(piano); });
+  el('scambio-saltata').addEventListener('change', e => { if(e.target.value === m.fatta) m.fatta = m.saltata; m.saltata = e.target.value; renderScambi(piano); });
+  const bottone = el('btn-scambio');
+  bottone.disabled = piani.length < 2;
+  bottone.onclick = () => {
+    m.data = el('scambio-data').value;
+    const trova = id => stato.piani.find(p => p.id === id);
+    esitoScambio = registraScambio(m.data, trova(m.fatta), trova(m.saltata));
+    if(esitoScambio.ok){ salvaDati(); render(); } else renderScambi(piano);
+  };
+  const esito = el('esito-scambio');
+  esito.className = 'esito-scambio' + (esitoScambio && esitoScambio.errore ? ' errore' : '');
+  esito.textContent = esitoScambio ? (esitoScambio.errore || esitoScambio.ok) : (piani.length < 2 ? 'Per questa classe serve un piano per ciascuna materia.' : '');
+  const lista = el('lista-scambi');
+  const voci = stato.scambi.slice().sort((a, b) => a.data < b.data ? 1 : a.data > b.data ? -1 : 0);
+  lista.innerHTML = voci.length ? voci.map(s => `<div class="riga-gsl">
+      <div class="data-gsl">${testoDateGsl({ dal: s.data })}</div>
+      <div class="corpo-gsl">${escapeHtml(testoScambio(s))}</div>
+      <button class="azione-icona elimina" data-scambio-del="${s.id}" title="Annulla lo scambio">✕</button></div>`).join('')
+    : '<div class="sotto-intestazione" style="padding:10px 2px;">Nessuno scambio registrato.</div>';
+  lista.querySelectorAll('[data-scambio-del]').forEach(b => b.addEventListener('click', () => {
+    const s = stato.scambi.find(x => x.id === b.dataset.scambioDel);
+    if(!s || !confirm('Annullare lo scambio?\n\n' + testoDateGsl({ dal: s.data }) + ': ' + testoScambio(s) + '\n\nLe due lezioni tornano com\'erano.')) return;
+    annullaScambio(s.id);
+    esitoScambio = { ok: 'Scambio annullato: le lezioni sono tornate com\'erano.' };
+    salvaDati(); render();
+  }));
+}
+
 // ---------- Vista calendario del registro ----------
 const COLORI_GSL = { 'Malattia':'#f4c7c0', 'Permesso giornaliero':'#f8d7b0', 'Permesso orario':'#f6e6a6', 'Sciopero':'#dccbe8',
   'Assemblea sindacale':'#f3cde0', "Assemblea d'istituto":'#f6e6a6', 'Chiusura / festività':'#cfe5c8', 'Uscita didattica':'#c9dcef', 'Altro':'#e3d6c3' };
@@ -3136,6 +3251,8 @@ function renderMiniCalendario(piano, calcolo){
       cella.className = cls;
       cella.textContent = g;
       cella.title = verificaQui ? verificaQui.etichetta : (civicaMap[iso] ? 'Educazione civica' + (civicaMap[iso].titolo ? ': ' + civicaMap[iso].titolo : '') : iso);
+      const scambioQui = scambioDelGiorno(piano, iso);
+      if(scambioQui && !gslQui) cella.title += ' — ' + testoScambio(scambioQui);
       if(gslQui){
         cella.title = gslQui.tipo + (gslQui.descrizione && gslQui.descrizione !== gslQui.tipo ? ': ' + gslQui.descrizione : '');
         cella.addEventListener('click', ()=> alert('Giorno senza lezione — ' + cella.title + '.\n\nPer cambiarlo usa il riquadro «Giorni senza lezione».'));
@@ -3161,6 +3278,12 @@ function toggleGiornoCalendario(piano, iso, eraLezioneOEccezione, eraSaltata, er
   // ciclo di stato per il giorno cliccato:
   // lezione regolare -> saltata -> regolare
   // giorno non di lezione -> extra -> non di lezione
+  // v. 2.22: un giorno di scambio si cambia solo dal suo riquadro, così le due materie restano allineate
+  const scambio = scambioDelGiorno(piano, iso);
+  if(scambio){
+    alert(testoDateGsl({ dal: iso }) + ': ' + testoScambio(scambio) + '.\n\nPer cambiarlo usa il riquadro «Ho fatto una materia al posto di un\'altra».');
+    return;
+  }
   const gg = giornoSettimanaLunBase(parseISO(iso));
   const regolare = piano.giorni.includes(gg) && !inFestivita(iso, piano.festivita);
 
@@ -3450,6 +3573,7 @@ function importaBackup(file){
       stato = statoImportato;
       if(!Array.isArray(stato.civica)) stato.civica = [];
       if(!Array.isArray(stato.cestino)) stato.cestino = [];
+      if(!Array.isArray(stato.scambi)) stato.scambi = [];
       if(!Array.isArray(stato.giorniSenzaLezione)) stato.giorniSenzaLezione = [];
       migraFestivitaNelRegistro();
       if(!stato.festeConfig) stato.festeConfig = { anno: 2026, nome:'San Saturnino', giorno:30, mese:10 };
